@@ -1,0 +1,37 @@
+---
+- name: Open Jira task
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check request before creating a task
+      ansible.builtin.import_tasks: tasks/validate.yml
+
+    - name: Create task matching the Kanban filter
+      ansible.builtin.uri:
+        url: "{{ lookup('env', 'JIRA_URL') }}/rest/api/3/issue"
+        url_username: "{{ lookup('env', 'JIRA_EMAIL') }}"
+        url_password: "{{ lookup('env', 'JIRA_TOKEN') }}"
+        force_basic_auth: true
+        follow_redirects: none
+        method: POST
+        body_format: json
+        body:
+          fields:
+            project:
+              key: "{{ lookup('env', 'JIRA_PROJECT') }}"
+            issuetype:
+              name: Task
+            labels: [eda-csr]
+            summary: "CSR request for {{ csr_hosts[0] }}"
+        status_code: 201
+      register: issue
+      changed_when: true
+      no_log: true
+
+    - name: Pass the issue key to the next workflow node
+      ansible.builtin.set_stats:
+        per_host: false
+        aggregate: false
+        data:
+          csr_issue_key: "{{ issue.json.key }}"

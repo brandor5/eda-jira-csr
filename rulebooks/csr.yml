@@ -1,0 +1,19 @@
+---
+- name: Receive certificate requests
+  hosts: all
+  sources:
+    - name: CSR requests
+      ansible.eda.webhook:
+        host: 0.0.0.0
+        port: 5000
+  rules:
+    - name: Launch CSR workflow
+      condition: event.payload.action == "request_csr" and event.payload.hostnames is defined
+      action:
+        run_workflow_template:
+          name: CSR Demo
+          organization: Default
+          include_events: false
+          job_args:
+            extra_vars:
+              csr_hosts: "{{ event.payload.hostnames }}"

@@ -1,0 +1,88 @@
+---
+- name: Generate CSR and attach encrypted key
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    password_out: "{{ lookup('env', 'CSR_PASSWORD') }}"
+    previous_key: "{{ lookup('env', 'CSR_PREVIOUS_KEY') }}"
+  tasks:
+    - name: Check request
+      ansible.builtin.import_tasks: tasks/validate.yml
+
+    - name: Check ticket and output passphrase
+      ansible.builtin.assert:
+        that:
+          - csr_issue_key is match('^[A-Z][A-Z0-9_]*-[1-9][0-9]*$')
+          - csr_issue_key.split('-')[0] == lookup('env', 'JIRA_PROJECT')
+          - password_out | length >= 16
+      no_log: true
+
+    - name: Allocate temporary working directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: work
+
+    - name: Process request
+      vars:
+        key_path: "{{ work.path }}/{{ csr_hosts[0] }}.key.pem"
+        csr_path: "{{ work.path }}/{{ csr_hosts[0] }}.csr.pem"
+      block:
+        - name: Generate encrypted RSA key when no previous key is configured
+          community.crypto.openssl_privatekey:
+            path: "{{ key_path }}"
+            size: 3072
+            type: RSA
+            format: pkcs8
+            passphrase: "{{ password_out }}"
+            cipher: auto
+            mode: '0600'
+          when: previous_key | length == 0
+          no_log: true
+
+        - name: Re-encrypt supplied key as PKCS8
+          community.crypto.openssl_privatekey_convert:
+            src_content: "{{ previous_key }}"
+            src_passphrase: "{{ lookup('env', 'CSR_PREVIOUS_PASSWORD') | default(omit, true) }}"
+            dest_path: "{{ key_path }}"
+            dest_passphrase: "{{ password_out }}"
+            format: pkcs8
+            mode: '0600'
+          when: previous_key | length > 0
+          no_log: true
+
+        - name: Sign a new request with all DNS names
+          community.crypto.openssl_csr:
+            path: "{{ csr_path }}"
+            privatekey_path: "{{ key_path }}"
+            privatekey_passphrase: "{{ password_out }}"
+            common_name: "{{ csr_hosts[0] }}"
+            subject_alt_name: "{{ csr_hosts | map('regex_replace', '^', 'DNS:') | list }}"
+            mode: '0600'
+          no_log: true
+
+        - name: Upload each PEM to the original Jira issue
+          ansible.builtin.uri:
+            url: "{{ lookup('env', 'JIRA_URL') }}/rest/api/3/issue/{{ csr_issue_key }}/attachments"
+            url_username: "{{ lookup('env', 'JIRA_EMAIL') }}"
+            url_password: "{{ lookup('env', 'JIRA_TOKEN') }}"
+            force_basic_auth: true
+            follow_redirects: none
+            method: POST
+            headers:
+              X-Atlassian-Token: no-check
+            body_format: form-multipart
+            body:
+              file:
+                filename: "{{ item }}"
+                mime_type: application/octet-stream
+                multipart_encoding: 7or8bit
+            status_code: 200
+          loop: ["{{ csr_path }}", "{{ key_path }}"]
+          changed_when: true
+          no_log: true
+      always:
+        - name: Remove temporary files
+          ansible.builtin.file:
+            path: "{{ work.path }}"
+            state: absent
