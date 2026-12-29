@@ -6,7 +6,7 @@ Use disposable keys and a restricted demo project. Anyone who can download a key
 
 ## 1. Prepare Jira Cloud
 
-Use a company-managed project (example key DEMO) with attachments enabled. Grant the service account Browse Projects, Create Issues and Create Attachments. Make Task available with Summary and Labels on its create screen and no additional required fields. Use an account email and an API token compatible with your site URL.
+Use a company-managed project (example key DEMO) with attachments enabled. In Atlassian Administration → Directory → Service accounts, grant the service account the **User** role for the **Jira** app on the target site. Grant the project permissions Browse Projects, Create Issues and Create Attachments. Make Task available with Summary and Labels on its create screen and no additional required fields. Create a [service account API token](https://support.atlassian.com/user-management/docs/manage-api-tokens-for-service-accounts/) with the classic scope `write:jira-work` for issue creation and attachment uploads.
 
 Create a Kanban board from a saved filter with this JQL and share the filter with viewers.
 
@@ -32,7 +32,7 @@ Input configuration
 
 ```yaml
 fields:
-  - {id: jira_url, label: Jira HTTPS site URL, type: string}
+  - {id: jira_url, label: Jira HTTPS API base URL, type: string}
   - {id: jira_project, label: Project key, type: string}
   - {id: jira_email, label: Account email, type: string}
   - {id: jira_token, label: API token, type: string, secret: true}
@@ -49,7 +49,11 @@ env:
   JIRA_TOKEN: "{{ jira_token }}"
 ```
 
-Use a trusted URL like https://example.atlassian.net without a trailing slash and the uppercase project key.
+For a service account or any scoped API token, use the [Atlassian API gateway](https://support.atlassian.com/atlassian-cloud/kb/401-unauthorized-error-when-service-account-accesses-jira-or-confluence-api/). Using the site URL can cause an authentication failure that Jira reports as a project permission error.
+
+1. Open `https://<your-site>.atlassian.net/_edge/tenant_info` and copy the `cloudId` value.
+2. Set `jira_url` to `https://api.atlassian.com/ex/jira/<cloudId>`, replacing `<cloudId>` with that value. Omit the trailing slash. Both playbooks append their own `/rest/api/3/...` paths.
+3. Enter the actual uppercase project key, the service account email and its API token. If you already have a credential, edit its URL in place. The injector stays the same.
 
 ### CSR Encryption
 
@@ -90,8 +94,11 @@ Test from the workflow launch screen with `{"csr_hosts":["web01.example.org","ww
 ## 5. Activate EDA
 
 1. In Automation Decisions create a **Basic Event Stream** credential with a dedicated username and password. Create an event stream named CSR intake using that credential. Keep the standard payload envelope, leave header forwarding empty and copy the generated HTTPS URL.
-2. Configure a controller access credential for the activation using the AAP gateway URL and an OAuth token with write scope from a service account with Execute on CSR Demo. Use the Red Hat Ansible Automation Platform credential type. Use a decision environment with ansible-rulebook and ansible.eda.
+2. Under **Automation Decisions → Infrastructure → Credentials**, create a **Red Hat Ansible Automation Platform** credential for the activation. Set its controller URL to `https://<gateway-host>/api/controller/`. Replace `<gateway-host>` with the hostname from the AAP dashboard. Use an AAP OAuth token with write scope from a service account with Execute on **CSR Demo**. Choose a decision environment with ansible-rulebook and ansible.eda.
 3. Create a rulebook activation using the synced Decisions project, csr.yml, that decision environment and the controller credential. Enable event streams and map **CSR requests** to **CSR intake**. This replaces the webhook source. No public port 5000 is needed. Enable the activation and wait for Running.
+
+   If startup fails with a 404 at `/api/v2/config/`, check the controller credential attached to the activation. With only a hostname, ansible-rulebook uses the legacy API path. Include `/api/controller/` in the credential and restart the activation. The worker appends `v2/config/` to reach the [AAP 2.6 controller API](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/upgrade-assembly_upgrade_api_changes) at `/api/controller/v2/config/`.
+
 4. Run this from a terminal. Curl will prompt for the stream password.
 
 ```bash

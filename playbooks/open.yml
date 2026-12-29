@@ -27,7 +27,7 @@
         status_code: 201
       register: issue
       changed_when: true
-      no_log: false
+      no_log: true
 
     - name: Pass the issue key to the next workflow node
       ansible.builtin.set_stats:
